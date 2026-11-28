@@ -46,19 +46,36 @@ export function elysiaPino(logger: Logger, options: ElysiaPinoOptions = {}) {
   // construction, which would otherwise strip `ctx.log` from consumers. They're
   // registered locally then propagated with a trailing `.as(scope)`, the pattern
   // the other plugins in this org use.
-  const app = new Elysia({ name, seed: seed ?? options })
-    .derive((ctx) => {
-      if (autoLog) started.set(ctx.request, performance.now());
-      if (!requestScoped) return { log: logger };
+  const forRequest = (request: Request): Logger => {
+    if (!requestScoped) return logger;
+    const requestId = request.headers.get(requestIdHeader) ?? crypto.randomUUID();
+    return logger.child({
+      requestId,
+      method: request.method,
+      path: new URL(request.url).pathname,
+    });
+  };
 
-      const requestId = ctx.request.headers.get(requestIdHeader) ?? crypto.randomUUID();
-      return {
-        log: logger.child({
-          requestId,
-          method: ctx.request.method,
-          path: new URL(ctx.request.url).pathname,
-        }),
-      };
+  // Two-stage, the same shape as elysia-external-session's session resolve.
+  // Elysia 2.0 runs `derive` post-validation, so a log attached only there is
+  // missing from a consumer's pre-validation `transform` (an auth guard), and a
+  // guard that logs throws a TypeError, a 500 where it meant to answer 401.
+  // `transform` builds the logger and writes it onto the context. It adds
+  // nothing to the context *type*, so the derive republishes the same instance
+  // for a typed `ctx.log`: one child, and one generated requestId, per request.
+  // The derive's fallback only covers a request whose transform never ran.
+  // `decorate` is what types `ctx.log` inside a consumer's transform: Elysia
+  // types that stage from decorators and store only. The base logger it holds
+  // is replaced per request by the transform below.
+  const app = new Elysia({ name, seed: seed ?? options })
+    .decorate("log", logger)
+    .onTransform((ctx) => {
+      if (autoLog) started.set(ctx.request, performance.now());
+      ctx.log = forRequest(ctx.request);
+    })
+    .derive((ctx) => {
+      if (autoLog && !started.has(ctx.request)) started.set(ctx.request, performance.now());
+      return { log: ctx.log === logger ? forRequest(ctx.request) : ctx.log };
     })
     .onAfterResponse((ctx) => {
       if (!autoLog) return;

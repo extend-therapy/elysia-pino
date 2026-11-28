@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import Elysia from "elysia";
-import pino from "pino";
+import pino, { type Logger } from "pino";
 import { buildPinoOptions, createPinoLogger } from "./createPinoLogger";
 import { elysiaPino } from "./elysiaPino";
 import { DEFAULT_REDACT_PATHS } from "./redaction";
@@ -111,6 +111,82 @@ describe("elysiaPino", () => {
     expect(summary?.method).toBe("GET");
     expect(summary?.path).toBe("/auto");
     expect(typeof summary?.latencyMs).toBe("number");
+  });
+
+  // A consumer's pre-validation auth guard runs in `transform`, before any derive.
+  // ctx.log has to exist there or a guard that logs throws a TypeError (a 500)
+  // instead of answering 401.
+  it("exposes ctx.log to a consumer's transform, as the same logger the handler gets", async () => {
+    const { logger, lines } = captureLogger();
+    const guarded = new Elysia()
+      .guard({
+        transform: (ctx) => {
+          (ctx as unknown as { log: Logger }).log.info("in transform");
+        },
+      })
+      .get("/guarded", (ctx) => {
+        (ctx as unknown as { log: Logger }).log.info("in handler");
+        return "ok";
+      });
+    const app = new Elysia().use(elysiaPino(logger)).use(guarded);
+
+    const res = await app.handle(
+      new Request("http://localhost/guarded", { headers: { "x-request-id": "req-t" } }),
+    );
+    expect(res.status).toBe(200);
+
+    const transformLine = lines.find((l) => l.msg === "in transform");
+    expect(transformLine?.requestId).toBe("req-t");
+    expect(transformLine?.path).toBe("/guarded");
+    expect(lines.find((l) => l.msg === "in handler")?.requestId).toBe("req-t");
+  });
+
+  it("gives transform and handler one child logger per request (one generated requestId)", async () => {
+    const { logger, lines } = captureLogger();
+    const routes = new Elysia()
+      .onTransform("plugin", (ctx) => {
+        (ctx as unknown as { log: Logger }).log.info("t");
+      })
+      .get("/one", (ctx) => {
+        (ctx as unknown as { log: Logger }).log.info("h");
+        return "ok";
+      });
+    const app = new Elysia().use(elysiaPino(logger)).use(routes);
+
+    await app.handle(new Request("http://localhost/one"));
+    const t = lines.find((l) => l.msg === "t");
+    const h = lines.find((l) => l.msg === "h");
+    expect(typeof t?.requestId).toBe("string");
+    expect(t?.requestId).toBe(h?.requestId);
+  });
+
+  // The transform overwrites the decorated base logger per request; that must
+  // never bleed into a concurrent request or into the base itself.
+  it("keeps the per-request logger isolated across concurrent requests", async () => {
+    const { logger, lines } = captureLogger();
+    const app = new Elysia()
+      .use(elysiaPino(logger))
+      .get("/slow", async (ctx) => {
+        await Bun.sleep(10);
+        ctx.log.info("slow");
+        return "ok";
+      })
+      .get("/fast", (ctx) => {
+        ctx.log.info("fast");
+        return "ok";
+      });
+
+    await Promise.all([
+      app.handle(new Request("http://localhost/slow", { headers: { "x-request-id": "A" } })),
+      app.handle(new Request("http://localhost/fast", { headers: { "x-request-id": "B" } })),
+    ]);
+    expect(lines.find((l) => l.msg === "slow")?.requestId).toBe("A");
+    expect(lines.find((l) => l.msg === "fast")?.requestId).toBe("B");
+
+    await app.handle(new Request("http://localhost/fast"));
+    const unscoped = lines.filter((l) => l.msg === "fast").at(-1);
+    expect(unscoped?.requestId).not.toBe("B");
+    expect(typeof unscoped?.requestId).toBe("string");
   });
 
   it("does not emit a request-completed line when autoLog is off", async () => {

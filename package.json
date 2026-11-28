@@ -1,6 +1,6 @@
 {
   "name": "@extend-therapy/elysia-pino",
-  "version": "2.0.1-beta.2",
+  "version": "2.0.1-beta.3",
   "private": false,
   "description": "Simple, opinionated pino logger plugin for Elysia — request-scoped ctx.log, env-gated redaction, pretty dev output, opt-in request logging.",
   "license": "MIT",
@@ -32,7 +32,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",
-    "elysia": "2.0.0-rc.0",
+    "elysia": "2.0.0-rc.6",
     "oxfmt": "0.64.0",
     "pino": "^10.3.1",
     "pino-pretty": "^13.1.3",
