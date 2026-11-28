@@ -35,12 +35,21 @@ describe("buildPinoOptions", () => {
   });
 
   it("disableDefaultRedaction drops the built-ins", () => {
-    const opts = buildPinoOptions({ isProd: true, disableDefaultRedaction: true, redact: ["body.ssn"] });
+    const opts = buildPinoOptions({
+      isProd: true,
+      disableDefaultRedaction: true,
+      redact: ["body.ssn"],
+    });
     expect(opts.redact).toEqual(["body.ssn"]);
   });
 
   it("sets base bindings from service/env/version", () => {
-    const opts = buildPinoOptions({ service: "ext-thx-elysia", runEnv: "prod", version: "1.2.3", pretty: false });
+    const opts = buildPinoOptions({
+      service: "ext-thx-elysia",
+      runEnv: "prod",
+      version: "1.2.3",
+      pretty: false,
+    });
     expect(opts.base).toEqual({ service: "ext-thx-elysia", env: "prod", version: "1.2.3" });
   });
 
@@ -83,7 +92,9 @@ describe("elysiaPino", () => {
       return "ok";
     });
 
-    await app.handle(new Request("http://localhost/id", { headers: { "x-request-id": "req-123" } }));
+    await app.handle(
+      new Request("http://localhost/id", { headers: { "x-request-id": "req-123" } }),
+    );
     expect(lines.find((l) => l.msg === "tagged")?.requestId).toBe("req-123");
   });
 
